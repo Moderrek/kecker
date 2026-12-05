@@ -12,7 +12,8 @@ With support for special keys (such as `f7`, `space`, `enter`) and ANSI terminal
 ```shell
 git clone https://github.com/Moderrek/kecker.git
 cd kecker/
-pip install pynput
+python -m pip install pynput
+
 python main.py
 > click R
 Set key to r
