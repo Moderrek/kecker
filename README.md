@@ -77,7 +77,7 @@ Did you mean: speed?
 | `start`              | `on`               | Starts auto clicking                                    |
 | `stop`               | `off`              | Stops auto clicking                                     |
 | `speed [per sec]`    |                    | Shows or sets clicking speed (taps per second)          |
-| `key [key]`          |                    | Shows or sets the key being clicked (e.g. `a`, `space`) |
+| `key [key]`          | `click [key]`      | Shows or sets the key being clicked (e.g. `a`, `space`) |
 | `toggle [key\|none]` | `hotkey`           | Shows, sets or clears the toggle key                    |
 | `config`             |                    | Prints the current configuration                        |
 | `info`               | `version`          | Prints the program and author info                      |
