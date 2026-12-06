@@ -1,30 +1,55 @@
-"""
+""" Kecker - v1.3 - MIT - https://github.com/Moderrek/kecker
+
 Kecker - Keyboard Auto-Clicker
-Python-based terminal keyboard auto clicker with an interctive command system.
+Python-based terminal keyboard auto clicker with an interactive command system.
 With support for special keys (such as `f7`, `space`, `enter`) and ANSI terminal colors.
 
 Author: Tymon Woźniak (https://github.com/Moderrek)
 
 Example session:
-    > click R
+    /click R
     Set key to r
-    > toggle f8
+    /toggle f8
     Set toggle key to f8
-    > speed 10
+    /speed 10
     Clicking now r: 10.0/s
-    >
-    Enabled
-    >
-    Disabled
-    > bye
 """
 
-import os
-import sys
+import inspect
 import threading
 import time
+import os
+import sys
 
-from pynput.keyboard import Key, Controller, Listener, KeyCode
+
+VERSION = "1.3"
+MIN_PYTHON = (3, 9)
+
+
+def _check_python_version() -> None:
+    if sys.version_info < MIN_PYTHON:
+        need = ".".join(map(str, MIN_PYTHON))
+        have = ".".join(map(str, sys.version_info[:3]))
+        sys.exit(f"Kecker requires Python {need} or newer (you have {have}).\n"
+                 f"Download a newer version from https://www.python.org/downloads/")
+
+
+def _import_pynput():
+    try:
+        from pynput import keyboard
+        return keyboard
+    except ImportError as e:
+        if getattr(e, "name", None) and e.name.split(".")[0] == "pynput":
+            sys.exit("Kecker requires the \"pynput\" package, which is not installed.\n"
+                    f"Install it with:\n    \"{sys.executable}\" -m pip install pynput")
+
+        sys.exit(f"pynput is installed but failed to load: {e}")
+
+
+_check_python_version()
+_kb = _import_pynput()
+Key, Controller, Listener, KeyCode = _kb.Key, _kb.Controller, _kb.Listener, _kb.KeyCode
+
 
 def parse_key(raw: str):
     token = raw.strip().lower()
@@ -57,25 +82,40 @@ def keys_equal(pressed, configured) -> bool:
             return pressed.char.lower() == configured.char.lower()
     return False
 
-class Cmd:
-  def __init__(self, label, description, func):
-    self.label = label
-    self.description = description
-    self.func = func
 
-  def execute(self, args: list[str]) -> None:
+def _accept_args(func) -> bool:
+    try:
+        return len(inspect.signature(func).parameters) > 0
+    except (TypeError, ValueError):
+        return True
+
+
+class Cmd:
+    def __init__(self, label, description, func, usage="", aliases=(), examples=()):
+        self.label = label
+        self.description = description
+        self.func = func
+        self.takes_args = _accept_args(func) if func is not None else False
+        self.usage = usage or label
+        self.aliases = tuple(aliases)
+        self.examples = tuple(examples)
+
+    def execute(self, args: list[str]) -> None:
         if self.func is None:
-            raise NotImplementedError()
+            print(paint("error: ", Color.RED), end="")
+            print(f"command {self.label} is not implemented.")
+            return
 
         try:
-            self.func(args)
-        except TypeError:
-            try:
+            if self.takes_args:
+                self.func(args)
+            else:
+                if args:
+                    print(paint(f"command {self.label} ignores arguments.", Color.DIM))
                 self.func()
-            except Exception as e:
-                print(paint(f"error {self.label}: {e}", Color.RED))
         except Exception as e:
-            print(paint(f"error {self.label}: {e}", Color.RED))
+            print(paint(f"error: {self.label}: ", Color.RED), end="")
+            print(str(e))
 
 
 # Default Configuration
@@ -89,28 +129,35 @@ state_lock = threading.Lock()
 program_running = True
 tapping = False
 cmds: dict[str, Cmd] = {}
+aliases: dict[str, str] = {}
 listener_instance = None
 keyboard_controller = Controller()
+
 
 def _enable_windows_ansi() -> None:
     if os.name != "nt":
         return
+
+    STD_OUTPUT_HANDLE = -11
+    ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004
+
     try:
         import ctypes
         kernel32 = ctypes.windll.kernel32
-        handle = kernel32.GetStdHandle(-11) # STD_OUTPUT_HANDLE
+        handle = kernel32.GetStdHandle(STD_OUTPUT_HANDLE)
         mode = ctypes.c_uint()
         if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
-              kernel32.SetConsoleMode(handle, mode.value | 0x0004)  # ENABLE_VIRTUAL_TERMINAL_PROCESSING
+            kernel32.SetConsoleMode(handle, mode.value | ENABLE_VIRTUAL_TERMINAL_PROCESSING)
     except Exception:
         return
 
 
-_enable_windows_ansi()
 USE_COLOR = sys.stdout.isatty() and os.environ.get("NO_COLOR") is None
+
 
 def c(x):
     return x if USE_COLOR else ""
+
 
 class Color:
     RESET = c("\033[0m")
@@ -136,7 +183,7 @@ def print_config():
         t_str = format_key(toggle_key)
 
     print(paint("Config:", Color.BOLD, Color.CYAN))
-    print(f"    Speed:      {paint(f"{tps}/s", Color.YELLOW)} (delay {delay:.4g}s)")
+    print(f"    Speed:      {paint(f'{tps}/s', Color.YELLOW)} (delay {delay:.4g}s)")
     print(f"    Clicking:   {paint(k_str, Color.GREEN)}")
     print(f"    Toggle key: {paint(t_str, Color.GREEN)}")
 
@@ -149,54 +196,141 @@ def on_press(pressed_key):
             tapping = not tapping
             status = paint("Enabled", Color.GREEN, Color.BOLD) if tapping else paint("Disabled", Color.RED, Color.BOLD)
             print(f"\n{status}")
-            print(paint("> ", Color.CYAN), end="", flush=True)
+            print(paint("/", Color.CYAN), end="", flush=True)
 
 
 def tap_worker():
     while True:
         with state_lock:
-          if not program_running:
-            return
-          active = tapping
-          current_key = tap_key
-          streak = tap_streak
-          delay = 1.0 / tap_per_sec
+            if not program_running:
+                return
+            active = tapping
+            current_key = tap_key
+            streak = tap_streak
+            delay = 1.0 / tap_per_sec
 
         if active and current_key is not None:
-          for _ in range(streak):
-            keyboard_controller.tap(current_key)
+            for _ in range(streak):
+                keyboard_controller.tap(current_key)
+
         time.sleep(delay)
 
 
 def listener_worker():
     global listener_instance
+
     with Listener(on_press=on_press) as listener:
         with state_lock:
             listener_instance = listener
+
         listener.join()
 
 
+def resolve_cmd(name: str):
+    name = name.lower()
+
+    if name in cmds:
+        return cmds[name]
+
+    if name in aliases:
+        return cmds[aliases[name]]
+
+    return None
+
+
+def all_cmd_names():
+    for label in cmds:
+        yield label, label
+    for alias, label in aliases.items():
+        yield alias, label
+
+
+def levenshtein(a: str, b: str) -> int:
+    if a == b:
+        return 0
+    if not a or not b:
+        return len(a) or len(b)
+
+    prev2: list[int] = []
+    prev = list(range(len(b) + 1))
+    for i in range(1, len(a) + 1):
+        curr = [i]
+        for j in range(1, len(b) + 1):
+            cost = a[i - 1] != b[j - 1]
+            d = min(
+                prev[j] + 1,          # deletion
+                curr[j - 1] + 1,      # insertion
+                prev[j - 1] + cost,   # substitution
+            )
+            if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
+                d = min(d, prev2[j - 2] + 1)  # transposition
+            curr.append(d)
+        prev2, prev = prev, curr
+    return prev[-1]
+
+
+def suggest_cmds(name: str, limit = 3) -> list[str]:
+    name = name.lower()
+
+    prefixed = sorted({label for cand, label in all_cmd_names() if cand.startswith(name)})
+    if prefixed:
+        return prefixed[:limit]
+
+    max_dist = 1 if len(name) <= 3 else 2
+    best: dict[str, int] = {}
+    for candidate, label in all_cmd_names():
+        dist = levenshtein(name, candidate)
+        if dist <= max_dist and dist < best.get(label, max_dist + 1):
+            best[label] = dist
+
+    if not best:
+        return []
+
+    closest = min(best.values())
+    return sorted(lbl for lbl, d in best.items() if d == closest)[:limit]
+
+
+def print_unknown(label: str):
+    print(paint(f"Command \"{label}\" does not exist.", Color.RED))
+
+    hints = suggest_cmds(label)
+    if hints:
+        joined = ", ".join(paint(h, Color.YELLOW) for h in hints)
+        print(f"Did you mean: {joined}?")
+    else:
+        print(f"Type {paint('help', Color.YELLOW)} to see all commands.")
+
+
 def process_line(line: str):
-    splited = line.split(' ')
-
-    label = splited[0].lower()
-    args = splited[1::]
-
-    if label not in cmds:
-        print(f"Command {label} does not exists!")
+    parts = line.split()
+    if not parts:
         return
-    cmds[label].execute(args)
 
+    label, args = parts[0], parts[1::]
 
-def register_cmd(command: Cmd) -> None:
-    if command.label in cmds:
-        print(f"Command {command.label} is already registered!")
+    cmd = resolve_cmd(label)
+    if cmd is None:
+        print_unknown(label)
         return
-    cmds[command.label] = command
+
+    cmd.execute(args)
+
+
+def register_cmd(cmd: Cmd) -> None:
+    for name in (cmd.label, *cmd.aliases):
+        if name in cmds or name in aliases:
+            print(f"Command {name} is already registered!")
+            return
+
+    cmds[cmd.label] = cmd
+
+    for alias in cmd.aliases:
+        aliases[alias] = cmd.label
 
 
 def cmd_exit():
     global program_running, tapping
+
     with state_lock:
         program_running = False
         tapping = False
@@ -208,9 +342,10 @@ def cmd_exit():
 
 def cmd_speed(args: list[str]):
     global tap_per_sec
+
     if not args:
         with state_lock:
-            print(f"Current speed: {paint(format_key(tap_key), Color.GREEN)}: {paint(str(tap_per_sec), Color.YELLOW)}/s")
+            print(f"Speed: {paint(format_key(tap_key), Color.GREEN)}: {paint(str(tap_per_sec), Color.YELLOW)}/s")
         return
 
     try:
@@ -218,6 +353,7 @@ def cmd_speed(args: list[str]):
     except ValueError:
         print(paint("Speed must be a number (e.g. 5 or 12.5).", Color.YELLOW))
         return
+
     if speed <= 0:
         print(paint("Speed must be greater than 0.", Color.YELLOW))
         return
@@ -230,79 +366,127 @@ def cmd_speed(args: list[str]):
 
 def cmd_key(args: list[str]):
     global tap_key
+
     if not args:
         with state_lock:
             print(f"Current tapping key is {paint(format_key(tap_key), Color.GREEN)}")
         return
+
     parsed = parse_key(args[0])
+
     if parsed is None:
         print(paint(f"Unsupported key: '{args[0]}' (try e.g. a, space, enter, f7).", Color.RED))
         return
+
     with state_lock:
         tap_key = parsed
+
     print(f"Set key to {paint(format_key(parsed), Color.GREEN)}")
 
 
 def cmd_toggle_key(args: list[str]):
     global toggle_key
+
     if not args:
-      with state_lock:
-        print(f"Current toggle key is {paint(format_key(toggle_key), Color.GREEN)}")
-      return
+        with state_lock:
+            print(f"Toggle key is {paint(format_key(toggle_key), Color.GREEN)}")
+        return
+
     if args[0].lower() in ("none", "off", "clear"):
-      with state_lock:
-        toggle_key = None
-      print(f"Cleared toggle key ({paint('none', Color.DIM)})")
-      return
+        with state_lock:
+            toggle_key = None
+        print(f"Cleared toggle key ({paint('none', Color.DIM)})")
+        return
+
     parsed = parse_key(args[0])
+
     if parsed is None:
-      print(paint(f"Unsupported toggle key: '{args[0]}' (try e.g. f7, f8, space).", Color.RED))
-      return
+        print(paint(f"Unsupported toggle key: '{args[0]}' (try e.g. f7, f8, space).", Color.RED))
+        return
+
     with state_lock:
-      toggle_key = parsed
+        toggle_key = parsed
+
     print(f"Set toggle key to {paint(format_key(parsed), Color.GREEN)}")
 
 
 def cmd_start():
     global tapping
+
     with state_lock:
         tapping = True
-        print(paint("Enabled", Color.GREEN, Color.BOLD))
+
+    print(paint("Enabled", Color.GREEN, Color.BOLD))
 
 
 def cmd_stop():
     global tapping
+
     with state_lock:
         tapping = False
+
     print(paint("Disabled", Color.RED, Color.BOLD))
 
 
-def cmd_help():
+def print_cmd_details(cmd: Cmd) -> None:
+    print(f"{paint(cmd.label, Color.BOLD, Color.YELLOW)} - {cmd.description}")
+    print(f"  {paint('Usage:', Color.CYAN)}   {cmd.usage}")
+    if cmd.aliases:
+        print(f"  {paint('Aliases:', Color.CYAN)} {', '.join(cmd.aliases)}")
+    if cmd.examples:
+        print(f"  {paint('Examples:', Color.CYAN)}")
+        for example in cmd.examples:
+            print(f"    /{example}")
+
+
+def cmd_help(args: list[str]):
+    if args:
+        cmd = resolve_cmd(args[0])
+        if cmd is None:
+            print_unknown(args[0])
+            return
+        print_cmd_details(cmd)
+        return
+
+    width = max(len(cmd.usage) for cmd in cmds.values()) + 2
     print(paint("Commands:", Color.BOLD, Color.CYAN))
     for cmd in cmds.values():
-        print(f"  {paint(f'{cmd.label:<24}', Color.YELLOW)} {cmd.description}")
+        line = f"  {paint(f'{cmd.usage:<{width}}', Color.YELLOW)} {cmd.description}"
+        if cmd.aliases:
+            line += paint(f" (alias: {', '.join(cmd.aliases)})", Color.DIM)
+        print(line)
+    print()
+    print(f"Type {paint('help <command>', Color.YELLOW)} for details and examples.")
 
 
 def print_program_info():
-    print(paint("Kecker v1.1", Color.GREEN))
+    print(paint(f"Kecker v{VERSION}", Color.GREEN))
     print(paint("Created by Tymon Wozniak | https://github.com/Moderrek\n"))
 
 
-def register_commands():
-    register_cmd(Cmd("help",   "prints help",                                cmd_help))
-    register_cmd(Cmd("start",  "starts clicking",                            cmd_start))
-    register_cmd(Cmd("stop",   "stops clicking",                             cmd_stop))
-    register_cmd(Cmd("exit",   "stops program",                              cmd_exit))
-    register_cmd(Cmd("speed",  "sets/gets clicking speed | speed <per sec>", cmd_speed))
-    register_cmd(Cmd("toggle", "sets/gets the toggle key",                   cmd_toggle_key))
-    register_cmd(Cmd("key",    "sets/gets the clicking key",                 cmd_key))
-    register_cmd(Cmd("click",  "sets/gets the clicking key",                 cmd_key))
-    register_cmd(Cmd("config", "prints the config",                          print_config))
-    register_cmd(Cmd("info",   "prints the program info",                    print_program_info))
+def register_cmds() -> None:
+    register_cmd(Cmd("help", "shows commands, or details of one command", cmd_help,
+                     usage="help [command]", aliases=("?", "h"),
+                     examples=("help", "help speed")))
+    register_cmd(Cmd("start", "starts clicking", cmd_start, aliases=("on",)))
+    register_cmd(Cmd("stop", "stops clicking", cmd_stop, aliases=("off",)))
+    register_cmd(Cmd("speed",  "sets or shows click per second", cmd_speed,
+                     usage="speed [per sec]",
+                     examples=("speed", "speed 10", "speed 12.5")))
+    register_cmd(Cmd("key", "sets or shows the key being clicked", cmd_key,
+                     usage="key [key]", aliases=("click",),
+                     examples=("key a", "key space", "click f7")))
+    register_cmd(Cmd("toggle", "sets, shows or clears the on/off hotkey", cmd_toggle_key,
+                     usage="toggle [key|none]", aliases=("hotkey",),
+                     examples=("toggle f8", "toggle none")))
+    register_cmd(Cmd("config", "shows the current config", print_config))
+    register_cmd(Cmd("info", "shows program info", print_program_info, aliases=("version",)))
+    register_cmd(Cmd("exit", "closes the program", cmd_exit, aliases=("q", "quit", "bye",)))
 
 
-if __name__ == "__main__":
-    register_commands()
+def main() -> None:
+    _enable_windows_ansi()
+    register_cmds()
 
     print_program_info()
     print_config()
@@ -310,8 +494,8 @@ if __name__ == "__main__":
     print("Press CTRL+C to stop or type \"exit\"\n")
 
     threads = [
-        threading.Thread(target=tap_worker),
-        threading.Thread(target=listener_worker),
+        threading.Thread(target=tap_worker,      daemon=True),
+        threading.Thread(target=listener_worker, daemon=True),
     ]
 
     for t in threads:
@@ -325,10 +509,40 @@ if __name__ == "__main__":
                 break
 
         try:
-            line = input(paint("> ", Color.CYAN))
+            line = input(paint("/", Color.CYAN))
         except (KeyboardInterrupt, EOFError):
             cmd_exit()
             break
 
-        if line:
+        if line.strip():
             process_line(line)
+
+    threads[0].join(timeout=1.0) # let tap_worker finish its tap.
+
+
+if __name__ == "__main__":
+    main()
+
+"""
+MIT License
+
+Copyright (c) 2024 Tymon Woźniak
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+"""
