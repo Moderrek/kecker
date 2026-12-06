@@ -1,4 +1,4 @@
-""" Kecker - v1.3 - MIT - https://github.com/Moderrek/kecker
+""" Kecker - v1.3.1 - MIT - https://github.com/Moderrek/kecker
 
 Kecker - Keyboard Auto-Clicker
 Python-based terminal keyboard auto clicker with an interactive command system.
@@ -22,7 +22,7 @@ import os
 import sys
 
 
-VERSION = "1.3"
+VERSION = "1.3.1"
 MIN_PYTHON = (3, 9)
 
 
@@ -39,7 +39,7 @@ def _import_pynput():
         from pynput import keyboard
         return keyboard
     except ImportError as e:
-        if getattr(e, "name", None) and e.name.split(".")[0] == "pynput":
+        if getattr(e, "name", None) and e.name is not None and e.name.split(".")[0] == "pynput":
             sys.exit("Kecker requires the \"pynput\" package, which is not installed.\n"
                     f"Install it with:\n    \"{sys.executable}\" -m pip install pynput")
 
@@ -77,9 +77,8 @@ def keys_equal(pressed, configured) -> bool:
         return False
     if pressed == configured:
         return True
-    if isinstance(pressed, KeyCode) and isinstance(configured, KeyCode):
-        if pressed.char and configured.char:
-            return pressed.char.lower() == configured.char.lower()
+    if isinstance(pressed, KeyCode) and isinstance(configured, KeyCode) and pressed.char and configured.char:
+        return pressed.char.lower() == configured.char.lower()
     return False
 
 
