@@ -1,7 +1,16 @@
-# Kecker - Keyboard Auto-Clicker
+<div align="center">
 
+# Kecker
+
+**Ke**yboard Auto-Cli**cker**
+
+![Python](https://img.shields.io/badge/Python-3.9+-3776AB?logo=python&logoColor=white)
 ![GitHub License](https://img.shields.io/github/license/Moderrek/kecker)
+![Compile](https://github.com/Moderrek/kecker/actions/workflows/compile.yml/badge.svg)
 ![GitHub all releases](https://img.shields.io/github/downloads/Moderrek/kecker/total)
+
+
+</div>
 
 Python-based terminal keyboard auto clicker with an interactive command system.
 
