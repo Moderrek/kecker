@@ -13,7 +13,7 @@ With support for special keys (such as `f7`, `space`, `enter`), mouse buttons (`
 git clone https://github.com/Moderrek/kecker.git
 cd kecker/
 python -m pip install pynput
-python main.py
+python kecker.py
 ```
 
 Then, inside **Kecker**:
@@ -47,7 +47,7 @@ When `pynput` is missing, it also print the exact install command for the Python
     ```
 3.  Run the script:
     ```shell
-    python main.py
+    python kecker.py
     ```
 
 ## Usage
