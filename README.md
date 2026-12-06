@@ -5,7 +5,7 @@
 
 Python-based terminal keyboard auto clicker with an interactive command system.
 
-With support for special keys (such as `f7`, `space`, `enter`) and ANSI terminal colors.
+With support for special keys (such as `f7`, `space`, `enter`), mouse buttons (`lmb`, `rmb`, `mmb`) and ANSI terminal colors.
 
 ## Quick Start
 

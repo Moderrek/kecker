@@ -1,8 +1,9 @@
-""" Kecker - v1.3.1 - MIT - https://github.com/Moderrek/kecker
+""" Kecker - v1.3.2 - MIT - https://github.com/Moderrek/kecker
 
 Kecker - Keyboard Auto-Clicker
 Python-based terminal keyboard auto clicker with an interactive command system.
-With support for special keys (such as `f7`, `space`, `enter`) and ANSI terminal colors.
+With support for special keys (such as `f7`, `space`, `enter`), mouse buttons
+(`lmb`, `rmb`, `mmb`) and ANSI terminal colors.
 
 Author: Tymon Woźniak (https://github.com/Moderrek)
 
@@ -22,7 +23,7 @@ import os
 import sys
 
 
-VERSION = "1.3.1"
+VERSION = "1.3.2"
 MIN_PYTHON = (3, 9)
 
 
@@ -36,8 +37,8 @@ def _check_python_version() -> None:
 
 def _import_pynput():
     try:
-        from pynput import keyboard
-        return keyboard
+        from pynput import keyboard, mouse
+        return keyboard, mouse
     except ImportError as e:
         if getattr(e, "name", None) and e.name is not None and e.name.split(".")[0] == "pynput":
             sys.exit("Kecker requires the \"pynput\" package, which is not installed.\n"
@@ -47,14 +48,40 @@ def _import_pynput():
 
 
 _check_python_version()
-_kb = _import_pynput()
+_kb, _mouse = _import_pynput()
 Key, Controller, Listener, KeyCode = _kb.Key, _kb.Controller, _kb.Listener, _kb.KeyCode
+Button = _mouse.Button
+
+
+MOUSE_BUTTONS: dict[str, object] = {}
+for _names, _attr in (
+    (("lmb", "mouse1", "mouse_left", "mouseleft"), "left"),
+    (("rmb", "mouse2", "mouse_right", "mouseright"), "right"),
+    (("mmb", "mouse3", "mouse_middle", "mousemiddle", "scroll", "wheel", "middle"), "middle"),
+    (("mouse4", "x1"), "x1"),
+    (("mouse5", "x2"), "x2"),
+):
+    _btn = getattr(Button, _attr, None)
+    if _btn is not None:
+        for _name in _names:
+            MOUSE_BUTTONS[_name] = _btn
+
+
+MOUSE_BUTTON_NAMES: dict[object, str] = {}
+for _name, _btn in MOUSE_BUTTONS.items():
+    MOUSE_BUTTON_NAMES.setdefault(_btn, _name)
+
+
+def is_mouse_button(k) -> bool:
+    return isinstance(k, Button)
 
 
 def parse_key(raw: str):
     token = raw.strip().lower()
     if not token:
         return None
+    if token in MOUSE_BUTTONS:
+        return MOUSE_BUTTONS[token]
     if hasattr(Key, token):
         return getattr(Key, token)
     if len(token) == 1:
@@ -65,6 +92,8 @@ def parse_key(raw: str):
 def format_key(k) -> str:
     if k is None:
         return "none"
+    if is_mouse_button(k):
+        return MOUSE_BUTTON_NAMES.get(k, str(k))
     if isinstance(k, Key):
         return k.name
     if isinstance(k, KeyCode) and k.char:
@@ -131,6 +160,7 @@ cmds: dict[str, Cmd] = {}
 aliases: dict[str, str] = {}
 listener_instance = None
 keyboard_controller = Controller()
+mouse_controller = _mouse.Controller()
 
 
 def _enable_windows_ansi() -> None:
@@ -210,7 +240,10 @@ def tap_worker():
 
         if active and current_key is not None:
             for _ in range(streak):
-                keyboard_controller.tap(current_key)
+                if is_mouse_button(current_key):
+                    mouse_controller.click(current_key)
+                else:
+                    keyboard_controller.tap(current_key)
 
         time.sleep(delay)
 
@@ -403,6 +436,10 @@ def cmd_toggle_key(args: list[str]):
         print(paint(f"Unsupported toggle key: '{args[0]}' (try e.g. f7, f8, space).", Color.RED))
         return
 
+    if is_mouse_button(parsed):
+        print(paint("The toggle key must be a keyboard key.", Color.RED))
+        return
+
     with state_lock:
         toggle_key = parsed
 
@@ -474,7 +511,7 @@ def register_cmds() -> None:
                      examples=("speed", "speed 10", "speed 12.5")))
     register_cmd(Cmd("key", "sets or shows the key being clicked", cmd_key,
                      usage="key [key]", aliases=("click",),
-                     examples=("key a", "key space", "click f7")))
+                     examples=("key a", "key space", "click f7", "click mouseleft")))
     register_cmd(Cmd("toggle", "sets, shows or clears the on/off hotkey", cmd_toggle_key,
                      usage="toggle [key|none]", aliases=("hotkey",),
                      examples=("toggle f8", "toggle none")))
